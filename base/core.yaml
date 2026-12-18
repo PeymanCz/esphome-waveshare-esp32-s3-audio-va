@@ -194,17 +194,18 @@ esphome:
               - logger.log: "Mic enabled"
 
 # Echo cancellation, pinned so an upstream push cannot break a build.
-# aec_speexdsp comes from a fork of matt123p/esphome-aec v1.01 with two
+# aec_speexdsp comes from a fork of matt123p/esphome-aec v1.01 with three
 # changes: SpeexDSP buffers are 16-byte aligned (upstream's 4-byte-aligned FFT
 # workspace makes the ESP32-S3's SIMD FFT overwrite heap headers: stalled API,
-# then LoadProhibited in tlsf_walk_pool), and the playback ring size is
-# configurable (playback_buffer / playback_rebuffer). The ES7210 driver is the
+# then LoadProhibited in tlsf_walk_pool), the playback ring size is
+# configurable (playback_buffer / playback_rebuffer), and it builds on
+# ESP-IDF 6.1 (ESPHome 2026.12). The ES7210 driver is the
 # stock one: its TDM mode shipped in ESPHome 2026.11.0.
 external_components:
   - source:
       type: git
       url: https://github.com/MichalZaniewicz/esphome-aec
-      ref: 3513103b486dc4290593d8fc3c22932d2706e4ff
+      ref: 3b167408851baa67b6f1f939bcfd6b94411cd285
       path: src/esphome
     components: [aec_speexdsp]
 
@@ -245,6 +246,35 @@ debug:
   update_interval: 15s
 
 interval:
+  # Opt-in (the "Amp off when idle" switch): drop the amplifier whenever nothing
+  # is playing, so a board that hisses at idle goes quiet between sounds. The
+  # media_player on_state turns the amp back on the instant playback starts, so
+  # the only cost is a faint click at the start and end of each sound - which is
+  # why it is off by default (most boards sit at clean silence with the amp on).
+  # The player must read idle on two ticks in a row before the amp drops: it goes
+  # idle as soon as the last frames reach the I2S DMA, which still holds up to
+  # ~100 ms of audio, and it can pass through idle for a moment between an
+  # announcement and resumed music. See issue #21.
+  - interval: 500ms
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_on: amp_idle_off
+              - switch.is_on: amp_enable
+              - switch.is_off: timer_ringing
+              - media_player.is_idle:
+          then:
+            - lambda: id(amp_idle_ticks)++;
+            - if:
+                condition:
+                  lambda: return id(amp_idle_ticks) >= 2;
+                then:
+                  - lambda: id(amp_idle_ticks) = 0;
+                  - switch.turn_off: amp_enable
+          else:
+            - lambda: id(amp_idle_ticks) = 0;
+
   - interval: 15s
     then:
       - lambda: |-
@@ -985,6 +1015,11 @@ output:
       - lambda: (void) state;
 
 globals:
+  # Consecutive 500 ms ticks the player has been idle with "Amp off when idle" on.
+  - id: amp_idle_ticks
+    type: uint8_t
+    restore_value: no
+    initial_value: '0'
   - id: mic_is_muted
     type: bool
     restore_value: no          # the switch forces OFF at boot (see on_client_connected)
@@ -1633,8 +1668,21 @@ switch:
     # OFF at boot so the amp doesn't amplify the undriven DAC line as a hiss
     # before the speaker's first playback. The media_player on_state turns it on
     # the moment audio starts and leaves it on (the speaker then holds the line
-    # at silence, which is clean).
+    # at silence, which is clean). The "Amp off when idle" switch below makes it
+    # power down between sounds instead, for boards that hiss while idle.
     restore_mode: ALWAYS_OFF
+
+  - platform: template
+    id: amp_idle_off
+    name: "Amp off when idle"
+    icon: "mdi:speaker-off"
+    entity_category: config
+    optimistic: true
+    # Off by default: the amp normally stays on after the first sound so there
+    # is no per-sound click. Turn this on if your board hisses while idle
+    # (issue #21) - the amp then follows playback and powers down about a
+    # second after each sound, at the cost of a faint click per sound.
+    restore_mode: RESTORE_DEFAULT_OFF
 
   - platform: template
     id: mic_mute_switch
