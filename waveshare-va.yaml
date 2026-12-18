@@ -7,23 +7,20 @@
 #
 #   esphome run waveshare-va.yaml
 #
-# Everything else - the core config - is pulled
-# from GitHub at compile time (see the `packages:` block), so this is the only
-# file you ever maintain. To pick up the latest changes later:
-#
-#   esphome clean waveshare-va.yaml   # clears the package cache
-#   esphome run   waveshare-va.yaml
+# The local core package lives in base/core.yaml (see the `packages:` block),
+# so local edits in this repository are compiled. To pull the upstream config
+# instead, replace the core package with a git URL.
 # =============================================================================
 
 substitutions:
-  name: waveshare-va
-  friendly_name: "Waveshare Voice"
+  name: voice_assistant_2
+  friendly_name: "Waveshare Voice 2"
 
   # Clock timezone, POSIX form (the device has no IANA database). Copy yours from
   # https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv - DST is
   # then handled automatically. HA can also push a zone via the set_time_zone
   # action, which overrides this and is remembered across reboots.
-  posix_timezone: "CET-1CEST,M3.5.0,M10.5.0/3"   # Europe/Warsaw
+  posix_timezone: "IRST-3:30"   # IR/TEHRAN
 
   # Onboard amplifier volume clamps. The little speaker distorts near the top,
   # so the media player is limited to this window (0.0 - 1.0).
@@ -42,12 +39,13 @@ substitutions:
   # exposed as entities in Home Assistant - no need to reflash to change them.
 
 packages:
-  core:
-    url: https://github.com/MichalZaniewicz/esphome-waveshare-esp32-s3-audio-va
-    ref: main
-    files:
-      - base/core.yaml
-    refresh: 0s      # fetch the latest main on every build
+  core: !include base/core.yaml
+
+  # OLED display, clock (see base/oled_clock.yaml).
+  oled_ui: !include base/oled_clock.yaml
+
+  # e-Paper display, weather (see base/e_paper_display.yaml).
+#  display_ui: !include base/e_paper_display.yaml
 
 # Wi-Fi and the API key come from your local secrets.yaml.
 

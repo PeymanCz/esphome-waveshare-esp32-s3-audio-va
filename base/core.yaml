@@ -116,6 +116,12 @@ esphome:
   name: ${name}
   friendly_name: ${friendly_name}
   min_version: 2026.11.0    # es7210 tdm (echo cancellation)
+  # Logical sub-device grouping the OLED clock and alarm entities into their
+  # own device card in Home Assistant.
+  devices:
+    - id: oled_clock_device
+      name: "OLED Clock"
+      relation: child
   on_boot:
     # Publish a "no timer" placeholder and paint the ring as early as we can, so
     # the device shows life while Wi-Fi/API are still coming up.
@@ -344,6 +350,27 @@ time:
     on_time_sync:
       - script.execute: publish_current_time
 
+# --- Alarm clock -----------------------------------------------------------
+# Set the alarm time, enable it and pick a sound from the entities this
+# creates (visible in Home Assistant and usable in ESPHome automations).
+datetime:
+  - platform: template
+    id: alarm_clock_time
+    name: "Alarm"
+    device_id: oled_clock_device
+    type: TIME
+    optimistic: true
+    restore_value: true
+    initial_value: "07:00"
+    time_id: rtc
+    on_time:
+      - then:
+          - if:
+              condition:
+                switch.is_on: alarm_enabled
+              then:
+                - script.execute: ring_alarm
+
 # The DAC and ADC share MCLK/BCLK/LRCLK, with one data line each way. Stock
 # i2s_audio cannot run one bus full-duplex ("Parent bus is busy"), and its
 # two-bus workaround gives no synchronised echo reference. aec_speexdsp owns
@@ -528,6 +555,8 @@ media_player:
         file: https://github.com/esphome/home-assistant-voice-pe/raw/dev/sounds/error_cloud_expired.mp3
       - id: boot_sound_custom
         file: ${boot_sound_file}
+      - id: alarm_sound_file
+        file: mp3/sanctuary-beauty.mp3
 
 # Home Assistant picks the active wake word: the device page shows a "Wake word"
 # select listing every model below. The first
@@ -540,12 +569,14 @@ micro_wake_word:
   models:
     - model: https://github.com/esphome/micro-wake-word-models/raw/main/models/v2/alexa.json
       id: alexa
-    - model: https://github.com/esphome/micro-wake-word-models/raw/main/models/v2/okay_nabu.json
-      id: okay_nabu
-    - model: https://github.com/esphome/micro-wake-word-models/raw/main/models/v2/hey_jarvis.json
-      id: hey_jarvis
-    - model: https://github.com/esphome/micro-wake-word-models/raw/main/models/v2/hey_mycroft.json
-      id: hey_mycroft
+    # hey_luna.json points at ./hey_luna.tflite beside it. The path is relative
+    # to this file, so it resolves both from ci/build.yaml and from a config
+    # that includes base/core.yaml. The manifest ships a 0.45 cutoff, which
+    # false-triggers on an always-on satellite; 0.90 is the range its notes
+    # recommend and matches Alexa's default.
+    - model: ../wake_words/hey_luna/hey_luna.json
+      id: hey_luna
+      probability_cutoff: 0.90
     # "Stop": not a wake word. Internal, so it is not offered in the "Wake word"
     # select, starts disabled and never saves its state. arm_stop_word enables
     # it only while a reply, announcement or timer alarm is playing; saying it
@@ -568,60 +599,67 @@ micro_wake_word:
               then:
                 - switch.turn_off: timer_ringing
               else:
-                # "Stop" (armed only while something plays) -> end the reply
-                # or announcement, do not listen again.
+                # An alarm clock is ringing -> the wake word silences it too.
                 - if:
                     condition:
-                      lambda: 'return wake_word == "Stop";'
+                      switch.is_on: alarm_ringing
                     then:
-                      - if:
-                          condition:
-                            voice_assistant.is_running:
-                          then:
-                            - voice_assistant.stop:
-                      - media_player.stop:
-                          announcement: true
+                      - switch.turn_off: alarm_ringing
                     else:
-                      # A plain announcement (no Assist session) -> the wake word
-                      # just stops it.
+                      # "Stop" (armed only while something plays) -> end the reply
+                      # or announcement, do not listen again.
                       - if:
                           condition:
-                            and:
-                              - not:
-                                  voice_assistant.is_running:
-                              - media_player.is_announcing:
+                            lambda: 'return wake_word == "Stop";'
                           then:
-                            - media_player.stop:
-                                announcement: true
-                          else:
-                            # Barge-in: a session is running (listening or
-                            # replying) -> cut it short, then listen again.
                             - if:
                                 condition:
                                   voice_assistant.is_running:
                                 then:
                                   - voice_assistant.stop:
-                                  - media_player.stop:
-                                      announcement: true
-                                  - wait_until:
-                                      condition:
-                                        not:
-                                          voice_assistant.is_running:
-                                      timeout: 2s
-                            # Beep, then start Assist.
+                            - media_player.stop:
+                                announcement: true
+                          else:
+                            # A plain announcement (no Assist session) -> the wake word
+                            # just stops it.
                             - if:
                                 condition:
                                   and:
-                                    - switch.is_on: wake_sound
-                                    - switch.is_off: night_mode   # the ring is enough at night
+                                    - not:
+                                        voice_assistant.is_running:
+                                    - media_player.is_announcing:
                                 then:
-                                  - script.execute:
-                                      id: play_sound
-                                      priority: true
-                                      sound_file: !lambda return id(wake_word_triggered_sound);
-                                  - delay: 300ms
-                            - voice_assistant.start:
-                                wake_word: !lambda return wake_word;
+                                  - media_player.stop:
+                                      announcement: true
+                                else:
+                                  # Barge-in: a session is running (listening or
+                                  # replying) -> cut it short, then listen again.
+                                  - if:
+                                      condition:
+                                        voice_assistant.is_running:
+                                      then:
+                                        - voice_assistant.stop:
+                                        - media_player.stop:
+                                            announcement: true
+                                        - wait_until:
+                                            condition:
+                                              not:
+                                                voice_assistant.is_running:
+                                            timeout: 2s
+                                  # Beep, then start Assist.
+                                  - if:
+                                      condition:
+                                        and:
+                                          - switch.is_on: wake_sound
+                                          - switch.is_off: night_mode   # the ring is enough at night
+                                      then:
+                                        - script.execute:
+                                            id: play_sound
+                                            priority: true
+                                            sound_file: !lambda return id(wake_word_triggered_sound);
+                                        - delay: 300ms
+                                  - voice_assistant.start:
+                                      wake_word: !lambda return wake_word;
 
 voice_assistant:
   id: va
@@ -1042,7 +1080,7 @@ script:
   # short sounds (wake beep, boot chime), where it is pointless. Restart mode:
   # on_announcement can fire again mid-sound; the disable at the end runs
   # unconditionally, so a restarted run cannot leave the model armed. While a
-  # timer rings, timer_ringing owns the model instead.
+  # timer or the alarm clock rings, its ringing switch owns the model instead.
   - id: arm_stop_word
     mode: restart
     then:
@@ -1052,6 +1090,7 @@ script:
             and:
               - media_player.is_announcing:
               - switch.is_off: timer_ringing
+              - switch.is_off: alarm_ringing
           then:
             - micro_wake_word.enable_model: stop
             - wait_until:
@@ -1059,7 +1098,9 @@ script:
                   media_player.is_announcing:
       - if:
           condition:
-            switch.is_off: timer_ringing
+            and:
+              - switch.is_off: timer_ringing
+              - switch.is_off: alarm_ringing
           then:
             - micro_wake_word.disable_model: stop
 
@@ -1399,6 +1440,30 @@ script:
             last_time_string = current_time_string;
           }
 
+  - id: ring_alarm
+    mode: restart
+    then:
+      - switch.turn_on: alarm_ringing
+      # Play the selected sound, then keep replaying it until "Stop alarm" is
+      # pressed, the alarm is switched off, or the wake word is spoken.
+      - while:
+          condition:
+            switch.is_on: alarm_ringing
+          then:
+            - lambda: |-
+                if (id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_ANNOUNCING ||
+                    id(external_media_player).state == media_player::MediaPlayerState::MEDIA_PLAYER_STATE_PLAYING) {
+                  return;
+                }
+                const std::string s = id(alarm_sound).current_option();
+                const audio::AudioFile *f = id(alarm_sound_file);
+                if (s == "Timer") f = id(timer_finished_sound);
+                else if (s == "Wake word") f = id(wake_word_triggered_sound);
+                else if (s == "Boot chime") f = id(boot_sound_custom);
+                id(external_media_player)->play_file(const_cast<audio::AudioFile *>(f), true, false);
+            - delay: 250ms
+      - switch.turn_off: alarm_ringing
+
 select:
   # AEC bring-up: publish one raw TDM slot instead of the cleaned mic, to map
   # which slot is which and to hear the effect of the canceller (the mic slot
@@ -1517,6 +1582,14 @@ select:
       then:
         - lambda: |-
             id(saved_alarm_action) = x;
+  - platform: template
+    id: alarm_sound
+    name: "Alarm sound"
+    device_id: oled_clock_device
+    optimistic: true
+    restore_value: true
+    options: ["Sanctuary Beauty", "Timer", "Wake word", "Boot chime"]
+    initial_option: "Sanctuary Beauty"
 
 switch:
   - platform: template
@@ -1670,6 +1743,29 @@ switch:
       - script.execute: control_leds
     on_turn_off:
       - script.execute: control_leds
+
+  - platform: template
+    id: alarm_enabled
+    name: "Alarm enabled"
+    device_id: oled_clock_device
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
+
+  - platform: template
+    id: alarm_ringing
+    optimistic: true
+    internal: true
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - micro_wake_word.enable_model: stop   # wake word silences the alarm
+    on_turn_off:
+      - micro_wake_word.disable_model: stop
+      - if:
+          condition:
+            media_player.is_announcing:
+          then:
+            media_player.stop:
+              announcement: true
 
 number:
   - platform: template
@@ -1842,6 +1938,12 @@ button:
     name: "Restart"
     entity_category: config
     icon: "mdi:restart"
+  - platform: template
+    id: alarm_stop
+    name: "Stop alarm"
+    device_id: oled_clock_device
+    on_press:
+      - switch.turn_off: alarm_ringing
 
 binary_sensor:
   - platform: gpio

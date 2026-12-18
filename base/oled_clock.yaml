@@ -1,0 +1,175 @@
+# =============================================================================
+# 2.42" OLED (128x64, SSD1309 controller) clock on the ESP32-S3-AUDIO-Board.
+#
+# Wiring (4-pin module -> board 18-pin header):
+#   VDD -> pin 17 (3V3)        GND -> pin 15/16 (GND)
+#   SCL -> pin 13 (GPIO10)     SDA -> pin 11 (GPIO11)
+#
+# The I2C bus itself is declared in base/core.yaml, so this file only adds the
+# display, its font and the offline time source. Include it from a device:
+#   packages:
+#     oled_ui: !include base/oled_clock.yaml
+#
+# Address: the module is usually at 0x3C (0x78 in 8-bit form, as printed on
+# some boards). If the display stays dark, enable `scan: true` on the I2C bus
+# and check the address in the log, or try 0x3D.
+# =============================================================================
+
+font:
+  # Clock face: Wallpoet (Google Fonts, OFL), vertically stretched to 52 px
+  # so the digits fill the screen below the icon row. At width size 34 no
+  # HH:MM time overflows the 128 px OLED.
+  - file: "fonts/Wallpoet-Tall.ttf"
+    id: oled_clock_font
+    size: 34
+    glyphs: "0123456789:-"
+
+image:
+  # 12x12 bell icons: outline when the alarm is off, filled when armed.
+  - platform: file
+    file: icons/bell_off.png
+    id: bell_off
+    type: BINARY
+  - platform: file
+    file: icons/bell_on.png
+    id: bell_on
+    type: BINARY
+
+# Battery voltage from the board's divider. NOTE: the divider is not connected
+# by default - it needs the 0 ohm resistor described in docs/HARDWARE.md, and
+# without that the reading is meaningless. GPIO1 is the schematic's pin; if it
+# reads 0 V, the demo code uses GPIO8 instead.
+sensor:
+  - platform: adc
+    pin: GPIO1
+    id: battery_voltage
+    name: "Battery voltage"
+    device_id: oled_clock_device
+    entity_category: diagnostic
+    device_class: voltage
+    unit_of_measurement: "V"
+    accuracy_decimals: 2
+    attenuation: 12db
+    update_interval: 60s
+    filters:
+      - multiply: 3.0    # R2 200k / R11 100k divider
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 10
+  - platform: template
+    id: battery_percent
+    name: "Battery"
+    device_id: oled_clock_device
+    device_class: battery
+    unit_of_measurement: "%"
+    accuracy_decimals: 0
+    update_interval: 60s
+    lambda: |-
+      if (isnan(id(battery_voltage).state)) return NAN;
+      // 3.0 V empty, 4.2 V full for a single Li-Ion cell.
+      const float pct = (id(battery_voltage).state - 3.0f) * 100.0f / 1.2f;
+      return fminf(100.0f, fmaxf(0.0f, pct));
+
+# Battery-backed hardware RTC (PCF85063): seeds the system clock at boot, so
+# the clock keeps running when the network is out. Home Assistant time
+# corrects it, and it is written back every hour.
+# --- Screen brightness and night schedule --------------------------------
+# Day brightness is adjustable from Home Assistant (default 90%). The night
+# schedule is a switch (default ON): between 22:00 and 07:00 the display is
+# dimmed to 25%. Turning the switch off keeps the day brightness all night.
+number:
+  - platform: template
+    id: oled_brightness
+    name: "OLED brightness"
+    device_id: oled_clock_device
+    optimistic: true
+    restore_value: true
+    min_value: 0.05
+    max_value: 1.0
+    step: 0.05
+    initial_value: 0.90
+    on_value:
+      - script.execute: apply_oled_brightness
+
+switch:
+  - platform: template
+    id: oled_night_schedule
+    name: "OLED night mode"
+    device_id: oled_clock_device
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - script.execute: apply_oled_brightness
+    on_turn_off:
+      - script.execute: apply_oled_brightness
+
+script:
+  - id: apply_oled_brightness
+    mode: single
+    then:
+      - lambda: |-
+          if (!id(oled).is_ready()) return;
+          auto now = id(rtc).now();
+          const bool night_window = now.is_valid() && (now.hour >= 22 || now.hour < 7);
+          const bool night = id(oled_night_schedule).state && night_window;
+          const float target = night ? 0.10f : id(oled_brightness).state;
+          if (fabsf(id(oled).get_contrast() - target) > 0.001f) {
+            id(oled).set_contrast(target);
+          }
+
+# Battery-backed hardware RTC (PCF85063): seeds the system clock at boot, so
+# the clock keeps running when the network is out. Home Assistant time
+# corrects it, and it is written back every hour.
+time:
+  - platform: pcf85063
+    id: oled_rtc
+    update_interval: 1h
+
+interval:
+  - interval: 1h
+    then:
+      - pcf85063.write_time: {}
+  # Re-check the night window (catches crossing 22:00 / 07:00 and boot time).
+  - interval: 10s
+    then:
+      - script.execute: apply_oled_brightness
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    id: oled
+    address: 0x3C
+    contrast: 90%
+    # OLEDs refresh instantly and do not wear out, so keep the clock fresh.
+    update_interval: 30s
+    lambda: |-
+      auto now = id(rtc).now();
+      // The clock fills the screen below the 12 px icon row. Wallpoet is
+      // proportional, so every HH:MM string centres itself by its own width.
+      if (now.is_valid()) {
+        it.strftime(64, 12, id(oled_clock_font), Color::WHITE, TextAlign::TOP_CENTER,
+                    "%H:%M", now);
+      } else {
+        it.print(64, 12, id(oled_clock_font), Color::WHITE, TextAlign::TOP_CENTER, "--:--");
+      }
+
+      // Bell in the top-left corner: filled when armed, outline otherwise.
+      if (id(alarm_enabled).state) {
+        it.image(1, 0, id(bell_on), Color::WHITE);
+      } else {
+        it.image(1, 0, id(bell_off), Color::WHITE);
+      }
+
+      // Half-size battery icon in the top-right corner (no text).
+      if (id(battery_percent).has_state()) {
+        const float pct = id(battery_percent).state;
+        const int bw = 11, bh = 5;
+        const int bx = 128 - 3 - bw - 1;   // right edge, room for the terminal
+        const int by = 3;
+        it.rectangle(bx, by, bw, bh, Color::WHITE);
+        it.filled_rectangle(bx + bw, by + 1, 1, bh - 2, Color::WHITE);  // terminal
+        const int fill = (int) ((bw - 2) * pct / 100.0f);
+        if (fill > 0) {
+          it.filled_rectangle(bx + 1, by + 1, fill, bh - 2, Color::WHITE);
+        }
+      }

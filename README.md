@@ -35,8 +35,8 @@ You  ──▶  Waveshare ESP32-S3  ──▶  Home Assistant Assist
 
 ![Home Assistant entities, the LED ring animation picker, the media player and the wake-word controls](docs/features.jpg)
 
-- **Voice assistant**: on-device wake word via `micro_wake_word` (Alexa, Okay
-  Nabu, Hey Jarvis or Hey Mycroft, picked in Home Assistant), the full Home
+- **Voice assistant**: on-device wake word via `micro_wake_word` (Alexa or
+  Hey Luna, picked in Home Assistant), the full Home
   Assistant Assist pipeline (STT / LLM / TTS), a wake beep and music ducking
   while it listens.
 - **Echo cancellation**: the board's speaker loopback is the echo reference, so
