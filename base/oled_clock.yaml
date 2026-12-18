@@ -16,9 +16,9 @@
 # =============================================================================
 
 font:
-  # Clock face: Wallpoet (Google Fonts, OFL), vertically stretched to 52 px
-  # so the digits fill the screen below the icon row. At width size 34 no
-  # HH:MM time overflows the 128 px OLED.
+  # Clock face: Wallpoet (Google Fonts, SIL OFL 1.1 - see fonts/OFL.txt),
+  # vertically stretched to 52 px so the digits fill the screen below the icon
+  # row. At width size 34 no HH:MM time overflows the 128 px OLED.
   - file: "fonts/Wallpoet-Tall.ttf"
     id: oled_clock_font
     size: 34

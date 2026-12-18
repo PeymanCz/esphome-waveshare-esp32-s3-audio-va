@@ -44,9 +44,6 @@ packages:
   # OLED display, clock (see base/oled_clock.yaml).
   oled_ui: !include base/oled_clock.yaml
 
-  # e-Paper display, weather (see base/e_paper_display.yaml).
-#  display_ui: !include base/e_paper_display.yaml
-
 # Wi-Fi and the API key come from your local secrets.yaml.
 
 # Optional: static IP. Anything you add here is merged into the core config, so

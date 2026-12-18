@@ -21,8 +21,10 @@ which silently removes any <img> placed inside it. -->
 
 ![Trailer: the voice assistant, the LED ring animations and the Home Assistant controls](docs/trailer.webp)
 
-> **Status: stable (v1.3.0).** Wake word, STT/TTS, echo cancellation, clean
-> playback and the LED ring are confirmed on-device. Full docs are in the
+> **Status: stable (v1.3.0), plus the `oled_alarm_clock` branch.** Wake word,
+> STT/TTS, echo cancellation, clean playback and the LED ring are confirmed
+> on-device. The branch adds the OLED clock, alarm and battery monitor described
+> below. Full docs are in the
 > [Wiki](https://github.com/MichalZaniewicz/esphome-waveshare-esp32-s3-audio-va/wiki);
 > the release history is in [CHANGELOG.md](CHANGELOG.md).
 
@@ -54,8 +56,11 @@ You  ──▶  Waveshare ESP32-S3  ──▶  Home Assistant Assist
   wipe, scan, spinner, comet, twinkle, fireworks, fire, rainbows.
 - **Timers**: set by voice, with an on-ring countdown and a "Next timer" sensor
   in HA. A ringing timer or alarm is silenced by saying "Stop" or the wake
-  word, or by pressing Play/Pause. (A daily-alarm engine is present but its entities are
-  hidden by default.)
+  word, or by pressing Play/Pause.
+- **OLED clock and alarm**: a 2.42" 128x64 I2C OLED shows the time in Wallpoet,
+  with a bell (alarm armed) and a battery icon. The PCF85063 RTC keeps time
+  offline; the alarm is set from Home Assistant and the wake word or "Stop"
+  silences it. See [OLED clock, alarm and battery](#oled-clock-alarm-and-battery).
 - **Buttons**: the three onboard keys do volume down, play-pause, volume up.
   While a timer or alarm is ringing, Play/Pause silences it instead.
 - **Boot chime**: a short "ready" sound once the device connects to HA
@@ -68,6 +73,39 @@ You  ──▶  Waveshare ESP32-S3  ──▶  Home Assistant Assist
 
 https://github.com/user-attachments/assets/3236cd4f-7184-4eee-a16a-0db6fe1603a3
 
+## OLED clock, alarm and battery
+
+This branch (`oled_alarm_clock`) adds a local clock UI on top of the voice
+satellite. The packages are included directly from `base/`:
+
+- **2.42" OLED clock**: 128x64 SSD1306/SSD1309 on the shared I2C bus
+  (`GPIO10`/`GPIO11`, address `0x3C`, fallback `0x3D`). The time is rendered in
+  [Wallpoet](https://fonts.google.com/specimen/Wallpoet) with no date, a bell in
+  the top-left (filled when the alarm is armed) and a battery icon top-right.
+- **Offline time**: a PCF85063 RTC at `0x51` seeds the system clock at boot, so
+  the clock keeps running without Wi-Fi. Home Assistant time corrects it, and
+  the RTC is written back every hour.
+- **Alarm**: an `Alarm` time entity, `Alarm enabled` switch, `Alarm sound`
+  select (`Sanctuary Beauty` by default, or Timer / Wake word / Boot chime) and
+  a `Stop alarm` button. The sound repeats until stopped; saying the wake word
+  or "Stop" also silences it.
+- **Battery**: `Battery` (%) and `Battery voltage` (V) diagnostic sensors, using
+  the board's 3.0 divider on GPIO1. The divider is **not connected by default**;
+  bridge the R53/R78 jumpers first (see
+  [`docs/battery-adc-mod.png`](docs/battery-adc-mod.png) and
+  [`docs/HARDWARE.md`](docs/HARDWARE.md)). Without the mod the voltage reads
+  high/floating. The percentage is a simple 3.0–4.2 V linear curve.
+- **OLED brightness and night mode**: `OLED brightness` (default 90%) and
+  `OLED night mode` (default on) dim the panel between 22:00 and 07:00.
+- **Separate HA device**: all of the above is grouped under an `OLED Clock`
+  child device in Home Assistant, so its entities get their own card instead of
+  being mixed into the voice satellite.
+
+The display wiring is documented at the top of `base/oled_clock.yaml`
+(VDD 3V3, GND, SCL GPIO10, SDA GPIO11). The alarm and the `OLED Clock` device
+are defined in `base/core.yaml`; the display, RTC, battery sensors and
+brightness logic live in `base/oled_clock.yaml`.
+
 ## Quick start
 
 > Requires **ESPHome 2026.11.0+**.
@@ -75,24 +113,25 @@ https://github.com/user-attachments/assets/3236cd4f-7184-4eee-a16a-0db6fe1603a3
 1. Copy `secrets.example.yaml` to `secrets.yaml` and fill in your Wi-Fi. The
    native API is unencrypted by default; enable encryption in `base/core.yaml`
    if you want it (see the commented block there).
-2. Copy **`waveshare-va.yaml`** next to it and edit the `substitutions:` at the
-   top (device name, timezone, volume limits). That thin file is the only
-   firmware file you keep. The core is **pulled from GitHub at compile time**,
-   see its `packages:` block.
+2. Keep **`waveshare-va.yaml`** together with the `base/`, `fonts/`, `icons/`,
+   `mp3/` and `wake_words/` directories, then edit the `substitutions:` at the
+   top (device name, timezone, volume limits). This branch uses local
+   `!include` packages (`base/core.yaml` and `base/oled_clock.yaml`), so edits
+   in this tree are compiled directly.
 3. **First flash over USB**, then updates go wireless:
    ```
    esphome run waveshare-va.yaml
    ```
-   Or drop both files into the ESPHome dashboard's `/config/esphome/` and hit
-   Install.
+   Or copy the repository into the ESPHome dashboard's `/config/esphome/`
+   directory and hit Install.
 4. In Home Assistant: the new ESPHome device appears, open **Configure** and
    assign an Assist pipeline.
 5. Say "Alexa". The ring should go violet (changeable with **Ring colour**).
    To use another wake word, change **Wake word** on the device page (see [Wake words](#wake-words)).
 
-The example config tracks `main` with `refresh: 0s`, so every build fetches the
-latest version. To update, just run `esphome run waveshare-va.yaml` (or
-**Install** in the dashboard). After upgrading ESPHome itself, run
+This branch builds from the local tree; there is no remote package cache to
+refresh. After changing `base/*.yaml` or `waveshare-va.yaml`, run
+`esphome run waveshare-va.yaml` again. After upgrading ESPHome itself, run
 `esphome clean waveshare-va.yaml` first if the build fails.
 
 **Upgrading from v1.2.x or older to v1.3.0 (echo cancellation)** needs three
@@ -143,10 +182,19 @@ the audio section of `base/core.yaml`.
 ## Repository layout
 
 ```
-waveshare-va.yaml          # YOUR config: copy + edit this (pulls the rest from GitHub)
+waveshare-va.yaml          # YOUR config: local packages + substitutions
 secrets.example.yaml       # copy to secrets.yaml
 base/
-  core.yaml                # the always-on core, pulled as a remote package
+  core.yaml                # voice core, alarm, HA entities
+  oled_clock.yaml          # OLED, RTC, battery sensors, brightness
+  sounds/startup.mp3       # boot chime
+fonts/
+  Wallpoet-Tall.ttf        # OLED clock face
+  OFL.txt                  # Wallpoet license (SIL OFL 1.1)
+  README.md                # font attribution
+icons/                     # bell on/off bitmaps
+mp3/                       # bundled alarm sound
+wake_words/hey_luna/       # local wake-word model + manifest
 ci/
   build.yaml               # CI build target: compiles the core from the working tree
 .github/workflows/
@@ -171,8 +219,8 @@ What lives in `waveshare-va.yaml`:
 
 | Substitution | Default | What it does |
 |---|---|---|
-| `name` / `friendly_name` | `waveshare-va` / `Waveshare Voice` | Device name. Changing `name` re-creates every entity in HA. |
-| `posix_timezone` | `CET-1CEST,...` | Clock zone in POSIX form (the device has no IANA database). DST automatic. |
+| `name` / `friendly_name` | `voice_assistant_2` / `Waveshare Voice 2` | Device name used by this branch's sample. Changing `name` re-creates every entity in HA. |
+| `posix_timezone` | `IRST-3:30` (Tehran) | Clock zone in POSIX form (the device has no IANA database). DST automatic. Change this to your local zone. |
 | `volume_min` / `volume_max` | `0.5` / `0.8` | Media player clamps. The top is limited because the onboard amp distorts near it; the bottom keeps the lowest slider positions audible. |
 | `hidden_ssid` | `false` | `true` enables `fast_connect` for a hidden SSID. |
 | `boot_sound_file` | repo `startup.mp3` | The connect-to-HA chime. Any URL or local MP3/FLAC/WAV. |
@@ -202,10 +250,11 @@ TDM frame, not verified physical capsule positions.
 
 ### Wake words
 
-The firmware ships four wake word models: `alexa` (the default), `okay_nabu`,
-`hey_jarvis` and `hey_mycroft`. Pick the active one with the **Wake
-word** select on the device page in Home Assistant; the choice is stored on the
-device and survives reboots and updates.
+The firmware ships two selectable wake word models: `alexa` (the default) and
+`hey_luna`. The internal `stop` model is not selectable; it is armed only while
+a sound plays. Pick the active wake word with the **Wake word** select on the
+device page in Home Assistant; the choice is stored on the device and survives
+reboots and updates.
 
 If several satellites share one Home Assistant instance and can hear the same
 voice, give each a different wake word. Home Assistant ignores a wake word it
@@ -235,7 +284,10 @@ connection, green for a volume change, a rainbow while booting.
 
 The **Night mode** switch dims the ring to **Night LED Ring Brightness** and
 skips the wake beep and the boot chime. Replies, timers and the alarm still
-play at the normal volume. It is a plain switch, so any automation can drive it:
+play at the normal volume. The OLED panel has its own **OLED night mode**
+switch that dims the display between 22:00 and 07:00; see
+[OLED clock, alarm and battery](#oled-clock-alarm-and-battery). The ring switch
+is a plain switch, so any automation can drive it:
 
 ```yaml
 automation:
@@ -255,8 +307,8 @@ automation:
 
 ### Custom wake word models
 
-Any of the four slots can be replaced with any microWakeWord v2 model by
-extending it by `id` in your own config:
+Either selectable slot (`alexa` or `hey_luna`) can be replaced with any
+microWakeWord v2 model by extending it by `id` in your own config:
 
 ```yaml
 micro_wake_word:
@@ -272,9 +324,10 @@ sensitive* uses the default, *Moderately* and *Very sensitive* lower it step by
 step. For exact control, set the select to **Custom** and use the **Wake word
 threshold** slider, from 0.50 to 0.99. It applies to whichever wake word is
 active. Lower values trigger more easily and give more false activations. On
-first boot the slider starts at the active model's default cutoff; the models
-differ (0.90 for Alexa, 0.97 for Okay Nabu), so revisit it after changing the
-wake word.
+first boot the slider starts at the active model's default cutoff, so revisit
+it after changing the wake word. In this branch Alexa and Hey Luna both start
+at 0.90; Hey Luna's manifest ships 0.45 and `base/core.yaml` overrides it to
+0.90 to avoid false triggers on an always-on satellite.
 
 ## Claude Code skill
 
@@ -305,3 +358,21 @@ Thanks to everyone who sent code to this project:
   ([#13](https://github.com/MichalZaniewicz/esphome-waveshare-esp32-s3-audio-va/issues/13)).
 - **[Home Assistant Voice PE](https://github.com/esphome/home-assistant-voice-pe)**:
   the sounds, and the phase/ducking model the LED state machine follows.
+
+## Licenses and third-party assets
+
+- **Firmware and configuration**: MIT, see [LICENSE](LICENSE).
+- **Wallpoet font** (`fonts/Wallpoet-Tall.ttf`): Wallpoet by Lars Berggren,
+  Copyright (c) 6 April 2011, with Reserved Font Name Wallpoet. Licensed under
+  the **SIL Open Font License, Version 1.1**; the full text is in
+  [`fonts/OFL.txt`](fonts/OFL.txt). The bundled file is a vertically scaled copy
+  used for the OLED clock; see [`fonts/README.md`](fonts/README.md). Original
+  typeface: [Google Fonts — Wallpoet](https://fonts.google.com/specimen/Wallpoet).
+- **Default alarm sound** (`mp3/sanctuary-beauty.mp3`): downloaded from
+  [101soundboards.com — Sanctuary Beauty](https://www.101soundboards.com/sounds/25489496-14-sanctuary-beauty/video/player).
+  Copyright remains with its respective owner(s); it is bundled only as a
+  sample/default alarm sound and is not covered by this project's MIT license.
+  See [`mp3/README.md`](mp3/README.md) for the full attribution and disclaimer.
+- **Hey Luna wake-word model** (`wake_words/hey_luna/`): obtained from
+  [microwakeword.com](https://microwakeword.com); see the bundled
+  [`README.txt`](wake_words/hey_luna/README.txt).

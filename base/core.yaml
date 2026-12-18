@@ -556,6 +556,8 @@ media_player:
       - id: boot_sound_custom
         file: ${boot_sound_file}
       - id: alarm_sound_file
+        # Default alarm clip: downloaded from 101soundboards.com, not MIT.
+        # See mp3/README.md for source, copyright and disclaimer.
         file: mp3/sanctuary-beauty.mp3
 
 # Home Assistant picks the active wake word: the device page shows a "Wake word"
