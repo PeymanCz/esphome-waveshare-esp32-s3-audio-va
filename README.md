@@ -89,6 +89,24 @@ satellite. The packages are included directly from `base/`:
   select (`Sanctuary Beauty` by default, or Timer / Wake word / Boot chime) and
   a `Stop alarm` button. The sound repeats until stopped; saying the wake word
   or "Stop" also silences it.
+- **Home Assistant events**: when the alarm starts ringing the device fires
+  `esphome.alarm_ringing`; when it is silenced (`Stop alarm` button, the wake
+  word or "Stop", or turning the alarm off) it fires `esphome.alarm_stopped`.
+  Both events carry `time` (`HH:MM`) in their data. They are sent over the Home
+  Assistant API connection, so HA must be connected to receive them (the alarm
+  still rings locally if it is not). Example event-driven automation:
+
+  ```yaml
+  automation:
+    - alias: Bedroom lights on alarm
+      triggers:
+        - trigger: event
+          event_type: esphome.alarm_ringing
+      actions:
+        - action: light.turn_on
+          target:
+            entity_id: light.bedroom_lamp
+  ```
 - **Battery**: `Battery` (%) and `Battery voltage` (V) diagnostic sensors, using
   the board's 3.0 divider on GPIO1. The divider is **not connected by default**;
   bridge the R53/R78 jumpers first (see

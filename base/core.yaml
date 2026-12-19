@@ -1481,6 +1481,14 @@ script:
     mode: restart
     then:
       - switch.turn_on: alarm_ringing
+      # Notify Home Assistant that the alarm started ringing (and when it stops,
+      # alarm_ringing's on_turn_off fires esphome.alarm_stopped). Both events
+      # carry the local alarm time in their data. Requires the HA API connection;
+      # the alarm still rings locally if Home Assistant is unreachable.
+      - homeassistant.event:
+          event: esphome.alarm_ringing
+          data:
+            time: !lambda 'return id(rtc).now().strftime("%H:%M");'
       # Play the selected sound, then keep replaying it until "Stop alarm" is
       # pressed, the alarm is switched off, or the wake word is spoken.
       - while:
@@ -1810,6 +1818,10 @@ switch:
       - micro_wake_word.enable_model: stop   # wake word silences the alarm
     on_turn_off:
       - micro_wake_word.disable_model: stop
+      - homeassistant.event:
+          event: esphome.alarm_stopped
+          data:
+            time: !lambda 'return id(rtc).now().strftime("%H:%M");'
       - if:
           condition:
             media_player.is_announcing:
