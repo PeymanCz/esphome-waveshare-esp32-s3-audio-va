@@ -14,7 +14,7 @@
 
 substitutions:
   name: voice_assistant_2
-  friendly_name: "Waveshare Voice 2"
+  friendly_name: "Voice Assistant 2"
 
   # Clock timezone, POSIX form (the device has no IANA database). Copy yours from
   # https://github.com/nayarsystems/posix_tz_db/blob/master/zones.csv - DST is
